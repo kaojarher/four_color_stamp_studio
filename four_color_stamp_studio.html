@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>四色套印雷雕分版台</title>
+<style>
+:root{color-scheme:light dark;--bg:#e8eef0;--panel:#fff;--fg:#202428;--line:#202428;--y:#f0a812}
+@media(prefers-color-scheme:dark){:root{--bg:#171b1e;--panel:#23282c;--fg:#eef1f2;--line:#889}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 "Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{padding:18px 20px;border-bottom:4px solid var(--line)}h1{margin:0;font-size:26px;letter-spacing:.12em}
+main{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;padding:20px}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:12px}}
+section{background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+h2{font-size:17px;margin:0 0 10px}label{display:block;margin:8px 0}
+input[type=number],select{width:100%;padding:6px;font:inherit}
+button{font:inherit;padding:8px 12px;border:2px solid var(--line);border-radius:20px;background:var(--y);color:#111;cursor:pointer;margin:3px}
+canvas{max-width:100%;height:auto;display:block;background:#fff}
+#src{cursor:crosshair;touch-action:manipulation}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+#pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,420px));gap:14px}
+.a4{position:relative;width:100%;aspect-ratio:210/297;background:#fff;color:#222;container-type:inline-size;overflow:hidden;box-shadow:0 0 0 1px #999}
+.a5{position:absolute;left:0;width:100%;height:50%}.a5+.a5{top:50%;border-top:1px dashed #bbb}
+.a5 *{position:absolute}.a5 img.art{display:block}
+@page{size:A4 portrait;margin:0}
+@media print{body{background:#fff}header,main>aside,.noprint{display:none!important}
+main{display:block;padding:0}section{border:0;padding:0;margin:0;background:none}
+#pages{display:block}.a4{width:210mm;height:297mm;box-shadow:none;break-after:page;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.a4:last-child{break-after:auto}}
+</style>
+<header><h1>四色套印雷雕分版台</h1>上傳彩圖，輸出四塊雕刻稿與 A5 卡片正反面。圖片僅在您的瀏覽器內處理。</header>
+<main>
+<aside>
+<section><h2>圖片與色版</h2>
+<input type="file" id="file" accept="image/*">
+<div id="pal"></div>
+<button id="auto">重新自動取色</button><button id="reset">還原原圖</button>
+<label>亮度 <input type="range" id="bright" min="-50" max="50" value="0"></label>
+<label>去雜點 <input type="range" id="clean" min="0" max="4" value="1"></label></section>
+<section><h2>雕刻設定</h2>
+<label>圖案寬度 (mm)<input type="number" id="wmm" value="180" min="30" max="190"></label>
+<label>解析度<select id="dpi"><option>300</option><option selected>600</option><option>1000</option></select></label>
+<label>套印補色 (mm)<input type="number" id="trap" value="0.2" min="0" max="1" step="0.1"></label>
+<label><input type="checkbox" id="mirror" checked> 水平鏡像（印章用）</label>
+<label><input type="checkbox" id="invert" checked> 黑色＝雷射雕除</label>
+<label><input type="checkbox" id="marks"> 加對位十字（會一起印出）</label></section>
+<section><h2>卡片版面</h2>
+<label>排版<select id="layout"><option value="duplex">雙面：正面兩張＋背面兩張</option><option value="one">單頁：上正面、下背面</option></select></label>
+<label>正面<select id="front"><option value="color">四色成品圖</option><option value="guide">空白蓋章對位角</option></select></label>
+<label>背面標誌（選填）<input type="file" id="logo" accept="image/*"></label>
+<label><input type="checkbox" id="lines"> 背面加收件書寫線</label>
+<button id="print">列印／存成 PDF</button>
+<small>列印請選 A4、比例 100%、邊界無、開啟背景圖形；雙面選「長邊翻頁」。</small></section>
+</aside>
+<div>
+<section class="noprint"><h2>原圖校正</h2><p>拍攝照片請依序點四角：左上、右上、右下、左下，即可拉正裁切。</p><canvas id="src"></canvas></section>
+<section class="noprint"><h2>四色合成預覽</h2><canvas id="comp"></canvas></section>
+<section class="noprint"><h2>雕刻稿（建議蓋印順序由淺到深）</h2><button id="all">下載全部 PNG</button><div class="grid" id="plates"></div></section>
+<section><h2 class="noprint">A4 輸出預覽</h2><div id="pages"></div></section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id),mk=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+let original,art,labels,W,H,pts=[],logoURL='',timer;
+let pal=['#dcdfe2','#a2a4a8','#9fcbe8','#f0a812','#29292c']; // 0 紙白，其後由淺到深
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const hex=a=>'#'+a.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
+function lab(r,g,b){
+  [r,g,b]=[r,g,b].map(v=>(v/=255)>.04045?((v+.055)/1.055)**2.4:v/12.92);
+  const f=t=>t>.008856?Math.cbrt(t):7.787*t+16/116;
+  const x=f((.4124*r+.3576*g+.1805*b)/.95047),y=f(.2126*r+.7152*g+.0722*b),z=f((.0193*r+.1192*g+.9505*b)/1.08883);
+  return [116*y-16,500*(x-y),200*(y-z)];
+}
+const d2=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2;
+const nearest=(p,cs)=>cs.reduce((m,c,i)=>d2(p,c)<d2(p,cs[m])?i:m,0);
+function load(file,cb){const im=new Image();im.onload=()=>{cb(im);URL.revokeObjectURL(im.src)};im.onerror=()=>alert('無法讀取圖片，請改用 JPG 或 PNG。');im.src=URL.createObjectURL(file)}
+function fit(img){const s=Math.min(1,1600/Math.max(img.width,img.height)),c=mk(img.width*s|0,img.height*s|0);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c}
+function setArt(c){art=c;pts=[];drawSrc();autoColors()}
+function drawSrc(){const c=$('src');c.width=art.width;c.height=art.height;const g=c.getContext('2d');g.drawImage(art,0,0);g.fillStyle='#e0245e';
+  pts.forEach(p=>{g.beginPath();g.arc(p[0],p[1],art.width/100,0,7);g.fill()})}
+function autoColors(){
+  if(!art)return;
+  const d=art.getContext('2d').getImageData(0,0,art.width,art.height).data,s=[];
+  for(let i=0;i<d.length;i+=4*Math.max(1,d.length/32000|0))s.push({c:[d[i],d[i+1],d[i+2]],l:lab(d[i],d[i+1],d[i+2])});
+  const score=p=>p.l[0]-Math.hypot(p.l[1],p.l[2]);
+  let cs=[s.reduce((a,b)=>score(b)>score(a)?b:a).l];
+  while(cs.length<5){let best=s[0],bd=-1;s.forEach(p=>{const m=Math.min(...cs.map(c=>d2(p.l,c)));if(m>bd){bd=m;best=p}});cs.push(best.l)}
+  let groups;
+  for(let n=0;n<12;n++){groups=cs.map(()=>[]);s.forEach(p=>groups[nearest(p.l,cs)].push(p));
+    cs=cs.map((c,i)=>groups[i].length?[0,1,2].map(k=>groups[i].reduce((t,p)=>t+p.l[k],0)/groups[i].length):c)}
+  const res=groups.map((g,i)=>({l:cs[i],h:g.length?hex([0,1,2].map(k=>g.reduce((t,p)=>t+p.c[k],0)/g.length)):pal[i]}));
+  const paper=res.splice(res.reduce((m,p,i)=>score(p)>score(res[m])?i:m,0),1)[0];
+  pal=[paper,...res.sort((a,b)=>b.l[0]-a.l[0])].map(p=>p.h);
+  drawPal();process();
+}
+function drawPal(){$('pal').innerHTML=pal.map((c,i)=>`<label><input type="color" value="${c}" data-i="${i}"> ${i?'第 '+i+' 版':'紙白（不雕版）'}</label>`).join('')}
+function process(){
+  if(!art)return;
+  W=art.width;H=art.height;
+  const d=art.getContext('2d').getImageData(0,0,W,H).data,cs=pal.map(h=>lab(...rgb(h))),b=+$('bright').value,cache=new Map;
+  labels=new Uint8Array(W*H);
+  for(let i=0;i<W*H;i++){const q=[0,1,2].map(k=>Math.max(0,Math.min(255,d[i*4+k]+b))&~3),key=q[0]<<16|q[1]<<8|q[2];
+    let v=cache.get(key);if(v===undefined)cache.set(key,v=nearest(lab(...q),cs));labels[i]=v}
+  for(let n=0;n<+$('clean').value;n++){const o=labels.slice(),count=[0,0,0,0,0];
+    for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){count.fill(0);for(let j=-1;j<2;j++)for(let i=-1;i<2;i++)count[o[(y+j)*W+x+i]]++;
+      const m=count.indexOf(Math.max(...count));if(count[m]>=5)labels[y*W+x]=m}}
+  const c=$('comp');c.width=W;c.height=H;const g=c.getContext('2d'),out=g.createImageData(W,H),cols=pal.map(rgb);cols[0]=[255,255,255];
+  labels.forEach((v,i)=>out.data.set([...cols[v],255],i*4));g.putImageData(out,0,0);
+  drawPlates();drawPages();
+}
+function mask(n){
+  const c=mk(W,H),g=c.getContext('2d'),out=g.createImageData(W,H),r=Math.round(+$('trap').value*W/+$('wmm').value);
+  const dark=4; // 淺色版向深色版內延伸，避免露白
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;let ink=labels[i]==n;
+    if(!ink&&n<dark&&labels[i]==dark&&r)ink=[[r,0],[-r,0],[0,r],[0,-r]].some(([a,b])=>x+a>=0&&x+a<W&&y+b>=0&&y+b<H&&labels[i+b*W+a]==n);
+    const v=ink?0:255;out.data.set([v,v,v,255],i*4)}
+  g.putImageData(out,0,0);return c;
+}
+function plate(n,dpi){
+  const px=dpi/25.4,w=+$('wmm').value,pad=$('marks').checked?6:0;
+  const aw=Math.round(w*px),ah=Math.round(aw*H/W),m=Math.round(pad*px),c=mk(aw+2*m,ah+2*m),g=c.getContext('2d');
+  g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+  g.save();if($('mirror').checked){g.translate(c.width,0);g.scale(-1,1)}g.drawImage(mask(n),m,m,aw,ah);g.restore();
+  if(m){g.fillStyle='#000';for(const x of[m/2,c.width-m/2])for(const y of[m/2,c.height-m/2]){g.fillRect(x-2*px,y-.2*px,4*px,.4*px);g.fillRect(x-.2*px,y-2*px,.4*px,4*px)}}
+  const im=g.getImageData(0,0,c.width,c.height),d=im.data,inv=$('invert').checked;
+  for(let i=0;i<d.length;i+=4){let v=d[i]<128?0:255;if(inv)v=255-v;d[i]=d[i+1]=d[i+2]=v}
+  g.putImageData(im,0,0);return c;
+}
+function drawPlates(){const box=$('plates');box.innerHTML='';
+  for(let n=1;n<5;n++){const f=document.createElement('div'),b=document.createElement('button');
+    b.textContent='下載第 '+n+' 版';b.style.borderLeft='18px solid '+pal[n];b.onclick=()=>save(n);f.append(plate(n,100),b);box.append(f)}}
+function crc(a){let c=-1;for(const v of a){c^=v;for(let k=0;k<8;k++)c=c>>>1^(c&1?0xedb88320:0)}return(c^-1)>>>0}
+async function save(n){ // 寫入 pHYs，讓雷雕軟體讀到正確尺寸
+  const dpi=+$('dpi').value,blob=await new Promise(r=>plate(n,dpi).toBlob(r));
+  if(!blob){alert('圖檔過大，請降低解析度。');return}
+  const src=new Uint8Array(await blob.arrayBuffer()),chunk=new Uint8Array(21),v=new DataView(chunk.buffer),ppm=Math.round(dpi/.0254);
+  v.setUint32(0,9);chunk.set([112,72,89,115],4);v.setUint32(8,ppm);v.setUint32(12,ppm);chunk[16]=1;v.setUint32(17,crc(chunk.subarray(4,17)));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([src.subarray(0,33),chunk,src.subarray(33)],{type:'image/png'}));
+  a.download=`plate${n}_${pal[n].slice(1)}_${$('wmm').value}mm_${dpi}dpi.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+const box=(x,y,w,h,extra='')=>`left:${x/2.1}%;top:${y/1.485}%;width:${w/2.1}%;height:${h/1.485}%;${extra}`; // mm → A5 百分比
+function drawPages(){
+  if(!labels)return;
+  const w=Math.min(+$('wmm').value,190,132*W/H),h=w*H/W,x=(210-w)/2,y=(148.5-h)/2;
+  let f='';
+  if($('front').value=='color')f=`<img class="art" src="${$('comp').toDataURL()}" style="${box(x,y,w,h)}">`;
+  else for(const[a,b,s,t]of[[x,y,'left','top'],[x+w-6,y,'right','top'],[x,y+h-6,'left','bottom'],[x+w-6,y+h-6,'right','bottom']])
+    f+=`<i style="${box(a,b,6,6,`border-${s}:1px solid #999;border-${t}:1px solid #999`)}"></i>`;
+  let k=`<div style="${box(12,12,25,30,'border:1px solid #999;display:grid;place-items:center;font-size:1.5cqw;color:#777')}">STAMP</div>`;
+  if($('lines').checked)for(let i=0;i<4;i++)k+=`<i style="${box(110,60+i*14,85,0,'border-top:1px solid #999')}"></i>`;
+  if(logoURL)k+=`<img src="${logoURL}" style="${box(160,118,40,20,'object-fit:contain')}">`;
+  const page=(a,b)=>`<div class="a4"><div class="a5">${a}</div><div class="a5">${b}</div></div>`;
+  $('pages').innerHTML=$('layout').value=='duplex'?page(f,f)+page(k,k):page(f,k);
+}
+$('file').onchange=e=>e.target.files[0]&&load(e.target.files[0],im=>{original=fit(im);setArt(original)});
+$('logo').onchange=e=>e.target.files[0]&&load(e.target.files[0],im=>{logoURL=fit(im).toDataURL();drawPages()});
+$('auto').onclick=autoColors;
+$('reset').onclick=()=>original&&setArt(original);
+$('print').onclick=()=>labels?window.print():alert('請先上傳圖片。');
+$('all').onclick=async()=>{if(!labels)return alert('請先上傳圖片。');for(let n=1;n<5;n++){await save(n);await new Promise(r=>setTimeout(r,600))}};
+$('pal').onchange=e=>{pal[e.target.dataset.i]=e.target.value;process()};
+for(const id of['bright','clean','wmm','trap','mirror','invert','marks'])$(id).onchange=process;
+for(const id of['layout','front','lines'])$(id).onchange=drawPages;
+$('src').onclick=e=>{
+  if(!art)return;const c=$('src'),r=c.getBoundingClientRect();
+  pts.push([(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]);drawSrc();
+  if(pts.length==4)setArt(warp(art,pts));
+};
+function warp(src,q){ // 四點透視校正
+  const len=(a,b)=>Math.hypot(q[a][0]-q[b][0],q[a][1]-q[b][1]);
+  const w=Math.round((len(0,1)+len(3,2))/2),h=Math.round((len(0,3)+len(1,2))/2),A=[];
+  [[0,0],[w,0],[w,h],[0,h]].forEach(([x,y],i)=>{const[u,v]=q[i];A.push([x,y,1,0,0,0,-u*x,-u*y,u],[0,0,0,x,y,1,-v*x,-v*y,v])});
+  for(let c=0;c<8;c++){let p=c;for(let r=c+1;r<8;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;[A[c],A[p]]=[A[p],A[c]];
+    for(let r=0;r<8;r++)if(r!=c){const f=A[r][c]/A[c][c];for(let k=c;k<9;k++)A[r][k]-=f*A[c][k]}}
+  const m=A.map((r,i)=>r[8]/r[i]),s=src.getContext('2d').getImageData(0,0,src.width,src.height),out=mk(w,h),g=out.getContext('2d'),d=g.createImageData(w,h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const z=m[6]*x+m[7]*y+1;
+    const u=Math.max(0,Math.min(src.width-1,Math.round((m[0]*x+m[1]*y+m[2])/z))),v=Math.max(0,Math.min(src.height-1,Math.round((m[3]*x+m[4]*y+m[5])/z)));
+    const i=(v*src.width+u)*4;d.data.set(s.data.subarray(i,i+4),(y*w+x)*4)}
+  g.putImageData(d,0,0);return out;
+}
+drawPal();
+</script>
+</html>
